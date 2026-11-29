@@ -27,10 +27,14 @@ import type {
  * supaya perpindahan fixture -> backend asli tidak menyentuh UI.
  *
  * Dua mode:
- *  - fixture (VITE_USE_FIXTURES != 'false', default): data dummy, backend tidak
- *    perlu hidup. Berguna untuk mengerjakan UI.
- *  - integrasi (VITE_USE_FIXTURES=false): semua panggilan diteruskan ke
+ *  - integrasi (DEFAULT, tanpa .env): semua panggilan diteruskan ke
  *    lib/backend.ts, adapter untuk API Go yang sudah ada.
+ *  - fixture (VITE_USE_FIXTURES=true): data dummy, backend tidak perlu hidup.
+ *    Berguna untuk mengerjakan UI tanpa menjalankan Docker.
+ *
+ * Default sengaja dibuat "integrasi": clone baru langsung terhubung ke backend
+ * tanpa perlu membuat .env lebih dulu. Konsekuensinya, kalau backend mati,
+ * halaman menampilkan pesan gagal memuat, bukan data contoh.
  *
  * Catatan penting soal mode integrasi:
  *  - Backend TIDAK punya endpoint autentikasi. Sesi di mode ini adalah penanda
@@ -41,7 +45,7 @@ import type {
 
 export { ApiError };
 
-export const PAKAI_FIXTURE = import.meta.env.VITE_USE_FIXTURES !== 'false';
+export const PAKAI_FIXTURE = import.meta.env.VITE_USE_FIXTURES === 'true';
 
 /** Delay buatan supaya state "memproses" terlihat saat mode fixture. */
 function simulasiLatensi<T>(value: T, ms = 220): Promise<T> {
