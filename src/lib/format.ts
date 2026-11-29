@@ -19,6 +19,9 @@ export function tanggalWib(iso: string): string {
 }
 
 export function ukuranFile(byte: number): string {
+  // Backend tidak menyimpan ukuran berkas, jadi nilainya 0 untuk data asli.
+  // Menampilkan "0.0 MB" akan terbaca seperti berkas kosong.
+  if (byte <= 0) return '—';
   return `${(byte / 1024 / 1024).toFixed(1)} MB`;
 }
 

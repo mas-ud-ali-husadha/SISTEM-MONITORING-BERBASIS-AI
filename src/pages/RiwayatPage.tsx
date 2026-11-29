@@ -46,9 +46,20 @@ export default function RiwayatPage() {
             setFilter((f) => ({ ...f, statusTinjauan: (v || undefined) as FilterRiwayat['statusTinjauan'] }))
           }
           placeholder="Semua status"
-          options={Object.entries(statusTinjauanTampilan).map(([k, v]) => [k, v.label])}
+          // Backend hanya punya Unreviewed/Reviewed; dua status lain di
+          // types/detection.ts tidak akan pernah cocok dengan data asli.
+          options={[
+            ['belum-ditinjau', statusTinjauanTampilan['belum-ditinjau'].label],
+            ['ditinjau', statusTinjauanTampilan.ditinjau.label],
+          ]}
         />
       </div>
+
+      <p className="mb-6 font-mono text-[10px] leading-relaxed text-ink-faint">
+        Pencarian teks, kategori, dan rentang tanggal disaring di browser — backend hanya mendukung filter
+        prioritas dan status. Kategori &quot;medis&quot; dan &quot;penganiayaan&quot; belum didukung kamus
+        klasifikasi backend sehingga selalu kosong.
+      </p>
 
       {riwayat.isPending ? (
         <p className="py-10 text-center text-sm text-ink-muted">Memuat…</p>

@@ -42,9 +42,19 @@ export default function DetailDeteksiPage() {
   const r = detail.data;
   const pemrosesan = statusPemrosesanTampilan[r.statusPemrosesan];
 
+  // Backend tidak menyimpan ukuran maupun durasi berkas, jadi bagian itu
+  // dilewati alih-alih menampilkan "— · durasi —".
+  const metaSampel = [
+    r.ukuranByte > 0 ? ukuranFile(r.ukuranByte) : null,
+    r.durasiDetik !== undefined ? `durasi ${durasi(r.durasiDetik)}` : null,
+    jamWib(r.waktu),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <>
-      <Panel nomor="02" judul={r.namaFile} keterangan={`${ukuranFile(r.ukuranByte)} · durasi ${durasi(r.durasiDetik)} · ${jamWib(r.waktu)}`}
+      <Panel nomor="02" judul={r.namaFile} keterangan={metaSampel}
         aksi={<Badge kelas={pemrosesan.badgeClass}>{pemrosesan.label}</Badge>}
       >
         {/* NFR-09: hasil gagal tidak boleh tampil seperti hasil sukses. */}
@@ -74,9 +84,15 @@ export default function DetailDeteksiPage() {
         </dl>
       </Panel>
 
-      <Panel judul="Aksi Peninjauan" keterangan="Tandai hasil untuk ditindaklanjuti (FR-14, status Should).">
+      <Panel
+        judul="Aksi Peninjauan"
+        keterangan="Tandai hasil untuk ditindaklanjuti (FR-14). Backend hanya menyimpan dua keadaan: belum ditinjau dan sudah ditinjau."
+      >
         <div className="flex flex-wrap gap-4">
-          {(['perlu-ditinjau', 'ditinjau', 'selesai'] as StatusTinjauan[]).map((s) => (
+          {/* Empat status di types/detection.ts disederhanakan jadi dua di sini,
+              karena review_status backend hanya punya Unreviewed/Reviewed.
+              Dua tombol berbeda yang menghasilkan keadaan sama akan menipu. */}
+          {(['belum-ditinjau', 'ditinjau'] as StatusTinjauan[]).map((s) => (
             <button
               key={s}
               type="button"

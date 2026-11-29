@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { z } from 'zod';
 import { Brand } from '../components/ui/Brand';
 import { Field } from '../components/ui/Field';
-import { ApiError } from '../lib/api';
+import { ApiError, PAKAI_FIXTURE } from '../lib/api';
 import { useMasuk } from '../hooks/useSesi';
 
 // Kebijakan password final masih TBD (SRS FR-01). Untuk prototipe cukup validasi
@@ -95,6 +95,15 @@ export default function LoginPage() {
                 </button>
               }
             />
+
+            {!PAKAI_FIXTURE ? (
+              <p className="border border-line-strong bg-surface-sunken px-4 py-3 text-[12px] leading-relaxed text-ink-muted">
+                Mode integrasi: backend belum punya endpoint autentikasi, jadi password{' '}
+                <strong className="font-medium text-ink">tidak diperiksa</strong>. Username{' '}
+                <strong className="font-medium text-ink">admin</strong> masuk sebagai administrator,
+                selain itu sebagai operator.
+              </p>
+            ) : null}
 
             {galat.umum ? (
               <p role="alert" className="border border-priority-ekstrem px-4 py-3 text-[13px] text-priority-ekstrem">

@@ -1,8 +1,20 @@
 import { deteksiDummy, metrikDummy, ringkasanDummy, sesiDummy } from '../mocks/fixtures';
+import {
+  ambilDeteksiBackend,
+  ambilRiwayatBackend,
+  ambilSesiDemo,
+  eksporBackend,
+  keluarDemo,
+  masukDemo,
+  metrikBackend,
+  ringkasanBackend,
+  ubahStatusBackend,
+  unggahBackend,
+} from './backend';
+import { ApiError } from './errors';
 import type {
   DeteksiResult,
   FilterRiwayat,
-  KesalahanApi,
   MetrikEvaluasi,
   Peran,
   RingkasanDashboard,
@@ -14,46 +26,22 @@ import type {
  * Lapisan API. Komponen tidak memanggil fetch langsung, hanya fungsi di file ini,
  * supaya perpindahan fixture -> backend asli tidak menyentuh UI.
  *
- * Mode fixture aktif selama VITE_USE_FIXTURES bukan 'false' (default ON),
- * jadi `npm run dev` tetap jalan walau backend belum ada.
+ * Dua mode:
+ *  - fixture (VITE_USE_FIXTURES != 'false', default): data dummy, backend tidak
+ *    perlu hidup. Berguna untuk mengerjakan UI.
+ *  - integrasi (VITE_USE_FIXTURES=false): semua panggilan diteruskan ke
+ *    lib/backend.ts, adapter untuk API Go yang sudah ada.
+ *
+ * Catatan penting soal mode integrasi:
+ *  - Backend TIDAK punya endpoint autentikasi. Sesi di mode ini adalah penanda
+ *    peran di sessionStorage, bukan verifikasi kredensial (FR-01 belum terpenuhi).
+ *  - Backend TIDAK punya /dashboard/ringkasan, /riwayat/:id, /evaluasi/metrik.
+ *    Fungsi terkait menyusun hasilnya dari endpoint yang memang ada.
  */
 
-const PAKAI_FIXTURE = import.meta.env.VITE_USE_FIXTURES !== 'false';
-const BASE = '/api';
+export { ApiError };
 
-export class ApiError extends Error {
-  kode: string;
-  tindakan?: string;
-
-  constructor(e: KesalahanApi) {
-    super(e.pesan);
-    this.name = 'ApiError';
-    this.kode = e.kode;
-    this.tindakan = e.tindakan;
-  }
-}
-
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    // FR-01/NFR-03: sesi lewat httpOnly cookie, token tidak pernah masuk JS.
-    credentials: 'include',
-    ...init,
-  });
-
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as KesalahanApi | null;
-    throw new ApiError(
-      body ?? {
-        kode: `HTTP_${res.status}`,
-        pesan: `Permintaan gagal (${res.status}).`,
-        tindakan: 'Coba lagi beberapa saat, atau pastikan backend berjalan di port 8000.',
-      }
-    );
-  }
-
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
-}
+export const PAKAI_FIXTURE = import.meta.env.VITE_USE_FIXTURES !== 'false';
 
 /** Delay buatan supaya state "memproses" terlihat saat mode fixture. */
 function simulasiLatensi<T>(value: T, ms = 220): Promise<T> {
@@ -77,8 +65,7 @@ function saring(rows: DeteksiResult[], f: FilterRiwayat): DeteksiResult[] {
 
 /**
  * Mode fixture saja: menyimpan peran yang sedang dipakai demo supaya halaman
- * admin-only (FR-11) tetap bisa dibuka setelah refresh. Ini bukan kredensial —
- * di mode backend, sesi datang dari httpOnly cookie dan tidak ada state di JS.
+ * admin-only (FR-11) tetap bisa dibuka setelah refresh.
  */
 const KUNCI_PERAN_DEMO = 'demo-peran';
 
@@ -88,7 +75,7 @@ function peranDemo(): Peran {
 
 export function ambilSesi(): Promise<SesiPengguna | null> {
   if (PAKAI_FIXTURE) return simulasiLatensi(sesiDummy[peranDemo()]);
-  return requestJson<SesiPengguna | null>('/me');
+  return ambilSesiDemo();
 }
 
 export function masuk(username: string, password: string): Promise<SesiPengguna> {
@@ -97,11 +84,9 @@ export function masuk(username: string, password: string): Promise<SesiPengguna>
     sessionStorage.setItem(KUNCI_PERAN_DEMO, peran);
     return simulasiLatensi(sesiDummy[peran]);
   }
-  return requestJson<SesiPengguna>('/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  });
+  // Password sengaja tidak dikirim: backend tidak punya endpoint login.
+  void password;
+  return masukDemo(username);
 }
 
 export function keluar(): Promise<void> {
@@ -109,20 +94,17 @@ export function keluar(): Promise<void> {
     sessionStorage.removeItem(KUNCI_PERAN_DEMO);
     return simulasiLatensi(undefined);
   }
-  return requestJson<void>('/auth/logout', { method: 'POST' });
+  return keluarDemo();
 }
 
 export function ambilRingkasan(): Promise<RingkasanDashboard> {
   if (PAKAI_FIXTURE) return simulasiLatensi(ringkasanDummy);
-  return requestJson<RingkasanDashboard>('/dashboard/ringkasan');
+  return ringkasanBackend();
 }
 
 export function ambilRiwayat(filter: FilterRiwayat): Promise<DeteksiResult[]> {
   if (PAKAI_FIXTURE) return simulasiLatensi(saring(deteksiDummy, filter));
-  const qs = new URLSearchParams(
-    Object.entries(filter).filter(([, v]) => v !== undefined && v !== '') as [string, string][]
-  );
-  return requestJson<DeteksiResult[]>(`/riwayat?${qs.toString()}`);
+  return ambilRiwayatBackend(filter);
 }
 
 export function ambilDeteksi(id: string): Promise<DeteksiResult> {
@@ -131,12 +113,12 @@ export function ambilDeteksi(id: string): Promise<DeteksiResult> {
     if (!found) return Promise.reject(new ApiError({ kode: 'NOT_FOUND', pesan: `Sampel ${id} tidak ditemukan.` }));
     return simulasiLatensi(found);
   }
-  return requestJson<DeteksiResult>(`/riwayat/${encodeURIComponent(id)}`);
+  return ambilDeteksiBackend(id);
 }
 
 export function ambilMetrik(): Promise<MetrikEvaluasi> {
   if (PAKAI_FIXTURE) return simulasiLatensi(metrikDummy);
-  return requestJson<MetrikEvaluasi>('/evaluasi/metrik');
+  return metrikBackend();
 }
 
 /** FR-14 — operator/admin mencatat bahwa peringatan sudah ditinjau. */
@@ -149,16 +131,15 @@ export function ubahStatusTinjauan(id: string, statusBaru: StatusTinjauan): Prom
     deteksiDummy[idx] = { ...deteksiDummy[idx], statusTinjauan: statusBaru };
     return simulasiLatensi(deteksiDummy[idx]);
   }
-  return requestJson<DeteksiResult>(`/riwayat/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ statusTinjauan: statusBaru }),
-  });
+  return ubahStatusBackend(id, statusBaru);
 }
 
 /**
  * FR-12 + NFR-04: ekspor HARUS lewat backend supaya aksinya tercatat di audit log.
  * Jangan diganti jadi pembuatan Blob dari data yang sudah ada di browser.
+ *
+ * Catatan mode integrasi: backend belum punya audit log, jadi klaim "tercatat
+ * pada log" di EksporPage belum bisa dibuktikan.
  */
 export async function eksporCsv(): Promise<void> {
   if (PAKAI_FIXTURE) {
@@ -170,24 +151,7 @@ export async function eksporCsv(): Promise<void> {
     });
   }
 
-  const res = await fetch(`${BASE}/riwayat/ekspor.csv`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { Accept: 'text/csv' },
-  });
-
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as KesalahanApi | null;
-    throw new ApiError(body ?? { kode: `HTTP_${res.status}`, pesan: 'Ekspor gagal.' });
-  }
-
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `riwayat-deteksi-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  return eksporBackend();
 }
 
 /** FR-02 — unggah sampel WAV. Batas ukuran dan durasi ditegakkan di sini dan di backend. */
@@ -222,7 +186,5 @@ export function unggahAudio(file: File): Promise<DeteksiResult> {
     return simulasiLatensi(baru, 400);
   }
 
-  const form = new FormData();
-  form.append('file', file);
-  return requestJson<DeteksiResult>('/audio', { method: 'POST', body: form });
+  return unggahBackend(file);
 }

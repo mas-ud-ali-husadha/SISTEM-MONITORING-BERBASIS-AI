@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router';
 import type { ReactNode } from 'react';
 import { cx } from '../../lib/cx';
+import { PAKAI_FIXTURE } from '../../lib/api';
 import { peranLabel } from '../../lib/displayConfig';
 import { MENU_UTAMA } from '../../lib/nav';
 import { boleh } from '../../lib/permissions';
@@ -160,6 +161,16 @@ export function AppShell({
             <Badge kelas="hidden uppercase sm:inline-flex">{sesi.peran}</Badge>
           </div>
         </header>
+
+        {/* Kejujuran mode: backend belum punya autentikasi, jadi sesi ini penanda
+            peran saja. Jangan disembunyikan. */}
+        {!PAKAI_FIXTURE ? (
+          <div className="border-b border-line-strong bg-surface-sunken px-4 py-2 sm:px-8">
+            <span className="eyebrow text-[10px]">
+              Mode integrasi · sesi demo · backend tanpa autentikasi
+            </span>
+          </div>
+        ) : null}
 
         <main className="flex-1 space-y-5 p-4 sm:space-y-6 sm:p-6 lg:p-8">{children}</main>
 
