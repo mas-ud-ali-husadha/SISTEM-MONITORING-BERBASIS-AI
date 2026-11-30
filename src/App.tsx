@@ -15,6 +15,8 @@ const queryClient = new QueryClient({
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      {/* NotifikasiProvider dipasang di router/routes.tsx, bukan di sini:
+          kartunya memakai <Link> sehingga harus berada di dalam konteks router. */}
       <RouterProvider router={router} />
     </QueryClientProvider>
   );

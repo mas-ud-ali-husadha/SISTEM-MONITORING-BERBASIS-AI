@@ -5,7 +5,10 @@ import { UploadZone } from '../components/dashboard/UploadZone';
 import { Panel } from '../components/ui/Panel';
 import { StatCard } from '../components/ui/StatCard';
 import { ApiError, ambilRingkasan, ambilRiwayat, unggahAudio } from '../lib/api';
+import type { KoordinatUnggah } from '../lib/api';
 import { Badge } from '../components/ui/Badge';
+import { prioritasTampilan } from '../lib/displayConfig';
+import { useNotifikasi } from '../lib/notifikasi';
 
 const STATUS_SISTEM = {
   siap: 'SIAP',
@@ -15,14 +18,46 @@ const STATUS_SISTEM = {
 
 export default function DashboardPage() {
   const qc = useQueryClient();
+  const { tampilkan } = useNotifikasi();
   const ringkasan = useQuery({ queryKey: ['ringkasan'], queryFn: ambilRingkasan });
   const riwayat = useQuery({ queryKey: ['riwayat', {}], queryFn: () => ambilRiwayat({}) });
 
   const unggah = useMutation({
-    mutationFn: unggahAudio,
-    onSuccess: () => {
+    mutationFn: ({ file, koordinat }: { file: File; koordinat: KoordinatUnggah | null }) =>
+      unggahAudio(file, koordinat),
+    onSuccess: (hasil) => {
+      // Notifikasi global: tetap tampil walau pengguna sudah pindah halaman.
+      tampilkan({
+        jenis: 'sukses',
+        label: 'Unggahan selesai',
+        judul: hasil.namaFile,
+        isi: (
+          <span className="flex flex-wrap items-center gap-2">
+            <Badge kelas={prioritasTampilan[hasil.prioritas].badgeClass}>
+              {prioritasTampilan[hasil.prioritas].label}
+            </Badge>
+            <span>
+              {hasil.kataKunciTercocok.length > 0
+                ? hasil.kataKunciTercocok.join(', ')
+                : 'tanpa kata kunci'}
+            </span>
+          </span>
+        ),
+        tautan: { ke: `/riwayat/${hasil.id}`, label: 'Lihat detail →' },
+      });
+
       void qc.invalidateQueries({ queryKey: ['riwayat'] });
       void qc.invalidateQueries({ queryKey: ['ringkasan'] });
+    },
+    onError: (galat) => {
+      // Tanpa ini, kegagalan yang terjadi setelah pengguna pindah halaman
+      // tidak akan pernah terlihat: pesan di panel ikut hilang saat unmount.
+      tampilkan({
+        jenis: 'galat',
+        label: 'Unggahan gagal',
+        judul: 'Berkas tidak selesai diproses',
+        isi: galat instanceof ApiError ? galat.message : 'Terjadi kesalahan yang tidak dikenali.',
+      });
     },
   });
 
@@ -35,7 +70,16 @@ export default function DashboardPage() {
   return (
     <>
       <Panel nomor="01" judul="Upload Audio" keterangan="Unggah sampel rekaman untuk memulai transkripsi dan analisis." aksi={<Badge>format: wav</Badge>}>
-        <UploadZone onFile={(f) => unggah.mutate(f)} sedangProses={unggah.isPending} />
+        <UploadZone
+          onFile={(f, koordinat) => unggah.mutate({ file: f, koordinat })}
+          sedangProses={unggah.isPending}
+        />
+        {unggah.isPending ? (
+          <p className="mt-4 border border-line px-4 py-3 text-[13px] text-ink-muted">
+            Transkripsi berjalan di server, biasanya 40–70 detik. Notifikasi muncul di pojok layar
+            begitu selesai, di halaman mana pun kamu berada.
+          </p>
+        ) : null}
         {galatUnggah ? (
           <p role="alert" className="mt-4 border border-priority-ekstrem px-4 py-3 text-[13px] text-priority-ekstrem">
             {galatUnggah}

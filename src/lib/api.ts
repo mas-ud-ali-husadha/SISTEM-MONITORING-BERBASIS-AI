@@ -11,6 +11,9 @@ import {
   ubahStatusBackend,
   unggahBackend,
 } from './backend';
+import type { KoordinatUnggah } from './backend';
+export type { KoordinatUnggah };
+export { KOORDINAT_DEMO } from './backend';
 import { ApiError } from './errors';
 import type {
   DeteksiResult,
@@ -161,7 +164,7 @@ export async function eksporCsv(): Promise<void> {
 /** FR-02 — unggah sampel WAV. Batas ukuran dan durasi ditegakkan di sini dan di backend. */
 export const BATAS_UKURAN_MB = 50;
 
-export function unggahAudio(file: File): Promise<DeteksiResult> {
+export function unggahAudio(file: File, koordinat?: KoordinatUnggah | null): Promise<DeteksiResult> {
   if (file.size > BATAS_UKURAN_MB * 1024 * 1024) {
     throw new ApiError({
       kode: 'FILE_TOO_LARGE',
@@ -186,9 +189,18 @@ export function unggahAudio(file: File): Promise<DeteksiResult> {
       waktu: new Date().toISOString(),
       statusPemrosesan: 'memproses',
       statusTinjauan: 'belum-ditinjau',
+      // Mode fixture meniru perilaku adapter: koordinat yang dikirim dipakai,
+      // kalau kosong kembali ke titik contoh.
+      koordinat: koordinat
+        ? {
+            lat: koordinat.latitude,
+            lng: koordinat.longitude,
+            labelSimulasi: 'Koordinat simulasi — bukan lokasi nyata',
+          }
+        : deteksiDummy[0].koordinat,
     };
     return simulasiLatensi(baru, 400);
   }
 
-  return unggahBackend(file);
+  return unggahBackend(file, koordinat);
 }

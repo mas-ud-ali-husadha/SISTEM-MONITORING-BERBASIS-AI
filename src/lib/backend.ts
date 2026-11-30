@@ -321,19 +321,30 @@ export async function eksporBackend(): Promise<void> {
 }
 
 /**
- * Koordinat contoh yang dipakai tester.html milik backend sendiri
- * (main.go tidak punya endpoint geolokasi). Tanpa ini, setiap unggahan
- * tersimpan dengan lat/lng 0 dan peta selalu kosong. Semua titik tetap
- * berlabel "Koordinat simulasi" di UI.
+ * Titik awal form unggah: koordinat contoh yang sama dengan tester.html milik
+ * backend sendiri. Dipakai sebagai nilai bawaan supaya operator tidak wajib
+ * mengisi apa pun, tetapi tetap bisa diganti lewat isian manual atau klik peta.
+ *
+ * Backend tidak punya endpoint geolokasi, jadi koordinat selalu berasal dari
+ * apa yang dikirim pemanggil — tidak pernah dari posisi perangkat.
  */
-const KOORDINAT_DEMO = { latitude: '-6.917464', longitude: '107.619123' } as const;
+export const KOORDINAT_DEMO = { latitude: -6.917464, longitude: 107.619123 } as const;
 
-export async function unggahBackend(file: File): Promise<DeteksiResult> {
+/** Koordinat yang dikirim bersama berkas audio. Boleh kosong. */
+export type KoordinatUnggah = { latitude: number; longitude: number };
+
+export async function unggahBackend(
+  file: File,
+  koordinat?: KoordinatUnggah | null
+): Promise<DeteksiResult> {
+  const lat = koordinat?.latitude ?? KOORDINAT_DEMO.latitude;
+  const lng = koordinat?.longitude ?? KOORDINAT_DEMO.longitude;
+
   const form = new FormData();
   // Nama field WAJIB "audio" (backend: c.FormFile("audio")).
   form.append('audio', file);
-  form.append('latitude', KOORDINAT_DEMO.latitude);
-  form.append('longitude', KOORDINAT_DEMO.longitude);
+  form.append('latitude', String(lat));
+  form.append('longitude', String(lng));
 
   const hasil = await panggil<ResponsUnggah>('/audio/upload', { method: 'POST', body: form });
   const kataKunci = keKataKunci(hasil.data.keywords);
@@ -352,7 +363,7 @@ export async function unggahBackend(file: File): Promise<DeteksiResult> {
     prioritas: kePrioritas(hasil.data.threat_level),
     statusTinjauan: 'belum-ditinjau',
     statusPemrosesan: 'selesai',
-    koordinat: keKoordinat(Number(KOORDINAT_DEMO.latitude), Number(KOORDINAT_DEMO.longitude)),
+    koordinat: keKoordinat(lat, lng),
   };
 }
 
