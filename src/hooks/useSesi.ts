@@ -1,7 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ambilSesi, keluar, masuk } from '../lib/api';
 
-/** FR-01 — sesi dibaca dari backend, tidak pernah disimpan di localStorage. */
+/**
+ * FR-01 — sesi dibaca dari backend (GET /auth/me, cookie HttpOnly) dan tidak
+ * pernah disimpan di local/sessionStorage. Cache query disetel eksplisit saat
+ * login/logout agar guard tidak perlu menunggu refetch.
+ */
 export function useSesi() {
   return useQuery({
     queryKey: ['sesi'],

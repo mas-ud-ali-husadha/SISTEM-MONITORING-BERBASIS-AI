@@ -21,6 +21,24 @@ export const sesiPenggunaSchema = z.object({
 });
 export type SesiPengguna = z.infer<typeof sesiPenggunaSchema>;
 
+/** FR-01, FR-11 — status akun di backend (`users.status`). */
+export const statusAkunSchema = z.enum(['aktif', 'nonaktif']);
+export type StatusAkun = z.infer<typeof statusAkunSchema>;
+
+/**
+ * FR-11 — satu akun untuk halaman Kelola Akun. Lebih kaya dari sesi: sesi
+ * hanya perlu tahu siapa yang masuk, sedangkan admin mengelola status dan
+ * waktu pembuatan tiap akun. Password TIDAK pernah jadi bagian kontrak FE.
+ */
+export const akunPenggunaSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  peran: peranSchema,
+  status: statusAkunSchema,
+  dibuatPada: z.string().optional(),
+});
+export type AkunPengguna = z.infer<typeof akunPenggunaSchema>;
+
 /**
  * FR-05 — tingkat prioritas. Definisi "sedang/tinggi/ekstrem" masih TBD
  * (BRS 3.3 R-04), jadi nilai ini adalah placeholder yang sengaja dikonfigurasi

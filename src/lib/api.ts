@@ -1,25 +1,29 @@
 import { deteksiDummy, metrikDummy, ringkasanDummy, sesiDummy } from '../mocks/fixtures';
 import {
+  ambilAkunSemuaBackend,
   ambilDeteksiBackend,
   ambilRiwayatBackend,
-  ambilSesiDemo,
+  ambilSesiBackend,
   eksporBackend,
-  keluarDemo,
-  masukDemo,
+  hapusAkunBackend,
+  keluarBackend,
+  masukBackend,
   metrikBackend,
   ringkasanBackend,
+  tambahAkunBackend,
+  ubahAkunBackend,
   ubahStatusBackend,
   unggahBackend,
 } from './backend';
-import type { KoordinatUnggah } from './backend';
-export type { KoordinatUnggah };
+import type { AkunBaru, KoordinatUnggah, PerubahanAkun } from './backend';
+export type { AkunBaru, KoordinatUnggah, PerubahanAkun };
 export { KOORDINAT_DEMO } from './backend';
 import { ApiError } from './errors';
 import type {
+  AkunPengguna,
   DeteksiResult,
   FilterRiwayat,
   MetrikEvaluasi,
-  Peran,
   RingkasanDashboard,
   SesiPengguna,
   StatusTinjauan,
@@ -40,10 +44,11 @@ import type {
  * halaman menampilkan pesan gagal memuat, bukan data contoh.
  *
  * Catatan penting soal mode integrasi:
- *  - Backend TIDAK punya endpoint autentikasi. Sesi di mode ini adalah penanda
- *    peran di sessionStorage, bukan verifikasi kredensial (FR-01 belum terpenuhi).
- *  - Backend TIDAK punya /dashboard/ringkasan, /riwayat/:id, /evaluasi/metrik.
- *    Fungsi terkait menyusun hasilnya dari endpoint yang memang ada.
+ *  - Login/logout/sesi memakai endpoint auth backend asli (FR-01): cookie
+ *    HttpOnly `ht_session` yang menyetel sesi, bukan penanda sessionStorage.
+ *    Di mode fixture saja sesi berupa penanda peran demo.
+ *  - Backend TIDAK punya /dashboard/ringkasan dan /evaluasi/metrik. Ringkasan
+ *    dihitung dari daftar insiden; metrik masih stub (FR-13).
  */
 
 export { ApiError };
@@ -71,37 +76,122 @@ function saring(rows: DeteksiResult[], f: FilterRiwayat): DeteksiResult[] {
 }
 
 /**
- * Mode fixture saja: menyimpan peran yang sedang dipakai demo supaya halaman
- * admin-only (FR-11) tetap bisa dibuka setelah refresh.
+ * Mode fixture saja: menyimpan identitas demo yang sedang dipakai supaya
+ * halaman admin-only (FR-11) tetap bisa dibuka setelah refresh tanpa backend.
  */
-const KUNCI_PERAN_DEMO = 'demo-peran';
+const KUNCI_SESI_DEMO = 'demo-sesi';
 
-function peranDemo(): Peran {
-  return sessionStorage.getItem(KUNCI_PERAN_DEMO) === 'administrator' ? 'administrator' : 'operator';
+/** Akun fixture (bisa berubah selama halaman hidup, mis. ditambah halaman Kelola Akun). */
+let akunFixture: AkunPengguna[] = [
+  { id: 'u-1', username: 'operator', peran: 'operator', status: 'aktif' },
+  { id: 'u-2', username: 'admin', peran: 'administrator', status: 'aktif' },
+];
+
+function sesiFixture(): SesiPengguna | null {
+  const tersimpan = sessionStorage.getItem(KUNCI_SESI_DEMO);
+  if (tersimpan) {
+    try {
+      const parsed = JSON.parse(tersimpan) as SesiPengguna;
+      if (parsed && typeof parsed.username === 'string') return parsed;
+    } catch {
+      // Penanda rusak: anggap belum masuk.
+    }
+  }
+  return null;
+}
+
+function simpanSesiFixture(sesi: SesiPengguna): void {
+  sessionStorage.setItem(KUNCI_SESI_DEMO, JSON.stringify(sesi));
 }
 
 export function ambilSesi(): Promise<SesiPengguna | null> {
-  if (PAKAI_FIXTURE) return simulasiLatensi(sesiDummy[peranDemo()]);
-  return ambilSesiDemo();
+  if (PAKAI_FIXTURE) return simulasiLatensi(sesiFixture());
+  // Integrasi: tanya backend lewat cookie ht_session (GET /auth/me).
+  return ambilSesiBackend();
 }
 
 export function masuk(username: string, password: string): Promise<SesiPengguna> {
   if (PAKAI_FIXTURE) {
-    const peran: Peran = username === 'admin' ? 'administrator' : 'operator';
-    sessionStorage.setItem(KUNCI_PERAN_DEMO, peran);
-    return simulasiLatensi(sesiDummy[peran]);
+    // Fixture tidak memeriksa password; username akun fixture dipakai apa
+    // adanya, username tak dikenal jatuh ke operator seperti perilaku lama.
+    const ditemukan = akunFixture.find((a) => a.username.toLowerCase() === username.trim().toLowerCase());
+    const sesi: SesiPengguna = ditemukan
+      ? { id: ditemukan.id, username: ditemukan.username, peran: ditemukan.peran }
+      : sesiDummy[username.trim().toLowerCase() === 'admin' ? 'administrator' : 'operator'];
+    simpanSesiFixture(sesi);
+    return simulasiLatensi(sesi);
   }
-  // Password sengaja tidak dikirim: backend tidak punya endpoint login.
-  void password;
-  return masukDemo(username);
+  return masukBackend(username, password);
 }
 
 export function keluar(): Promise<void> {
   if (PAKAI_FIXTURE) {
-    sessionStorage.removeItem(KUNCI_PERAN_DEMO);
+    sessionStorage.removeItem(KUNCI_SESI_DEMO);
     return simulasiLatensi(undefined);
   }
-  return keluarDemo();
+  return keluarBackend();
+}
+
+/* ---------------------- FR-11: kelola akun (admin) ---------------------- */
+
+function galatAkunFixture(kode: string, pesan: string, tindakan?: string): ApiError {
+  return new ApiError({ kode, pesan, tindakan });
+}
+
+export function ambilAkunSemua(): Promise<AkunPengguna[]> {
+  if (PAKAI_FIXTURE) return simulasiLatensi(akunFixture.map((a) => ({ ...a })));
+  return ambilAkunSemuaBackend();
+}
+
+export function tambahAkun(input: AkunBaru): Promise<AkunPengguna> {
+  if (PAKAI_FIXTURE) {
+    if (akunFixture.some((a) => a.username.toLowerCase() === input.username.trim().toLowerCase())) {
+      return Promise.reject(galatAkunFixture('HTTP_409', 'Username sudah digunakan akun lain.'));
+    }
+    const baru: AkunPengguna = {
+      id: `u-${Date.now()}`,
+      username: input.username.trim(),
+      peran: input.peran,
+      status: input.status,
+      dibuatPada: new Date().toISOString(),
+    };
+    akunFixture = [...akunFixture, baru];
+    return simulasiLatensi(baru);
+  }
+  return tambahAkunBackend(input);
+}
+
+export function ubahAkun(id: string, perubahan: PerubahanAkun): Promise<AkunPengguna> {
+  if (PAKAI_FIXTURE) {
+    const idx = akunFixture.findIndex((a) => a.id === id);
+    if (idx === -1) {
+      return Promise.reject(galatAkunFixture('NOT_FOUND', `Akun ${id} tidak ditemukan.`));
+    }
+    akunFixture[idx] = {
+      ...akunFixture[idx],
+      ...(perubahan.peran ? { peran: perubahan.peran } : {}),
+      ...(perubahan.status ? { status: perubahan.status } : {}),
+    };
+    // Peran/status akun yang sedang masuk ikut diselaraskan di sesi demo.
+    const sesi = sesiFixture();
+    if (sesi && sesi.id === id) {
+      simpanSesiFixture({ ...sesi, peran: akunFixture[idx].peran });
+    }
+    return simulasiLatensi(akunFixture[idx]);
+  }
+  return ubahAkunBackend(id, perubahan);
+}
+
+export function hapusAkun(id: string): Promise<void> {
+  if (PAKAI_FIXTURE) {
+    const ada = akunFixture.some((a) => a.id === id);
+    if (!ada) {
+      return Promise.reject(galatAkunFixture('NOT_FOUND', `Akun ${id} tidak ditemukan.`));
+    }
+    akunFixture = akunFixture.filter((a) => a.id !== id);
+    return simulasiLatensi(undefined);
+  }
+  return hapusAkunBackend(id);
 }
 
 export function ambilRingkasan(): Promise<RingkasanDashboard> {
@@ -145,8 +235,9 @@ export function ubahStatusTinjauan(id: string, statusBaru: StatusTinjauan): Prom
  * FR-12 + NFR-04: ekspor HARUS lewat backend supaya aksinya tercatat di audit log.
  * Jangan diganti jadi pembuatan Blob dari data yang sudah ada di browser.
  *
- * Catatan mode integrasi: backend belum punya audit log, jadi klaim "tercatat
- * pada log" di EksporPage belum bisa dibuktikan.
+ * Backend mencatat aksi ekspor ke audit log (NFR-04) — itu sebabnya ekspor
+ * selalu lewat endpoint backend, termasuk saat pengguna adalah administrator
+ * satu-satunya yang boleh mengaksesnya (403 untuk operator).
  */
 export async function eksporCsv(): Promise<void> {
   if (PAKAI_FIXTURE) {

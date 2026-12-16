@@ -1,4 +1,5 @@
 import type {
+  AkunPengguna,
   DeteksiResult,
   FilterRiwayat,
   KategoriIndikasi,
@@ -8,6 +9,7 @@ import type {
   Prioritas,
   RingkasanDashboard,
   SesiPengguna,
+  StatusAkun,
   StatusTinjauan,
 } from '../types/detection';
 import { ApiError, saranUntukStatus } from './errors';
@@ -19,15 +21,28 @@ import { ApiError, saranUntukStatus } from './errors';
  * diterjemahkan ke model frontend (camelCase, DeteksiResult) di sini saja.
  * Tidak ada komponen yang boleh tahu soal snake_case atau nama endpoint Go.
  *
- * Peta endpoint yang dipakai (lihat laporan_temuan_integrasi.txt):
- *   GET   /api/incidents                    -> riwayat, detail, ringkasan
+ * Peta endpoint yang dipakai:
+ *   POST  /api/auth/login                   -> masuk (FR-01, cookie ht_session)
+ *   POST  /api/auth/logout                  -> keluar (FR-01)
+ *   GET   /api/auth/me                      -> sesi aktif (FR-01)
+ *   GET   /api/users                        -> kelola akun (FR-11, admin)
+ *   POST  /api/users                        -> tambah akun (FR-11, admin)
+ *   PATCH /api/users/:id                    -> ubah akun (FR-11, admin)
+ *   DELETE /api/users/:id                   -> hapus akun (FR-11, admin)
+ *   GET   /api/incidents                    -> riwayat, ringkasan
+ *   GET   /api/incidents/:id                -> detail deteksi
  *   PATCH /api/incidents/:id/status         -> ubah status peninjauan
- *   GET   /api/incidents/export             -> unduh CSV
+ *   GET   /api/incidents/export             -> unduh CSV (admin, tercatat di audit log)
  *   POST  /api/audio/upload (field "audio") -> unggah + STT
  *
- * Endpoint yang TIDAK ada di backend dan tidak boleh ditambahkan:
- *   /me, /auth/login, /auth/logout, /dashboard/ringkasan, /riwayat/:id,
- *   /evaluasi/metrik. Konsekuensinya dicatat di komentar masing-masing fungsi.
+ * Endpoint yang TIDAK ada di backend: /dashboard/ringkasan, /evaluasi/metrik.
+ * Ringkasan dihitung dari /incidents dan metrik masih stub — lihat komentar
+ * masing-masing fungsi.
+ *
+ * Sejak backend menambah autentikasi cookie, semua endpoint insiden wajib
+ * login dan ekspor khusus admin. Cookie `ht_session` adalah HttpOnly: FE
+ * tidak pernah membaca token dari respons login, cukup mengirim cookie lewat
+ * `credentials: 'include'` (lihat `panggil`).
  */
 
 const BASE = '/api';
@@ -65,7 +80,7 @@ type ResponsUnggah = {
 
 async function panggil<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
-    // Backend belum memakai cookie, tapi ini menyiapkan jalan saat auth ada.
+    // Wajib: cookie sesi ht_session (HttpOnly) dikirim pada setiap panggilan.
     credentials: 'include',
     ...init,
   });
@@ -265,25 +280,16 @@ export async function ambilRiwayatBackend(filter: FilterRiwayat): Promise<Deteks
   return saringLokal((body.data ?? []).map(keDeteksi), filter);
 }
 
-/** Tidak ada endpoint detail; ambil daftar lalu cari id-nya. */
+/** Detail satu insiden lewat endpoint khusus GET /incidents/:id. */
 export async function ambilDeteksiBackend(id: string): Promise<DeteksiResult> {
-  const body = await panggil<ResponsDaftar>('/incidents');
-  const row = (body.data ?? []).find((r) => String(r.id) === id);
-
-  if (!row) {
-    throw new ApiError({
-      kode: 'NOT_FOUND',
-      pesan: `Sampel ${id} tidak ditemukan.`,
-      tindakan: 'Muat ulang riwayat; kemungkinan data sudah berubah.',
-    });
-  }
-  return keDeteksi(row);
+  const body = await panggil<{ data: InsidenBackend }>(`/incidents/${encodeURIComponent(id)}`);
+  return keDeteksi(body.data);
 }
 
 /**
- * Backend selalu membalas 200 walau id tidak ada (tidak memeriksa rows
- * affected). Karena itu setelah PATCH kita baca ulang barisnya: kalau id
- * memang tidak ada, ambilDeteksiBackend yang akan melempar NOT_FOUND.
+ * Setelah PATCH, baris dibaca ulang lewat endpoint detail supaya UI selalu
+ * menampilkan nilai dari database. Backend juga sudah membalas 404 bila id
+ * tidak ada (memeriksa rows affected), jadi kegagalan di sini bukan ditelan.
  */
 export async function ubahStatusBackend(id: string, status: StatusTinjauan): Promise<DeteksiResult> {
   await panggil<{ message: string }>(`/incidents/${encodeURIComponent(id)}/status`, {
@@ -398,13 +404,157 @@ export function metrikBackend(): Promise<MetrikEvaluasi> {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sesi demo                                                           */
+/* Autentikasi (FR-01) dan manajemen akun (FR-11)                      */
 /* ------------------------------------------------------------------ */
 
 /**
- * FR-01 TIDAK terpenuhi: backend tidak punya /me, /auth/login, /auth/logout.
- * Sesi di bawah ini murni penanda peran di sessionStorage — bukan kredensial,
- * dan password tidak pernah diperiksa. UI wajib menyatakannya terang-terangan.
+ * Satu baris `users` apa adanya dari backend. Perannya memakai kosakata
+ * backend: "admin" | "operator" — BUKAN "administrator" seperti di kontrak
+ * FE. Pemetaan dua arahnya hanya ada di fungsi kePeran / peranKeBackend.
+ */
+type PenggunaBackend = {
+  id: number;
+  username: string;
+  role: string;
+  status: string;
+  created_at?: string;
+};
+
+type ResponsPengguna = { user: PenggunaBackend };
+
+function kePeran(nilai: string): Peran {
+  const v = nilai.trim().toLowerCase();
+  return v === 'admin' || v === 'administrator' ? 'administrator' : 'operator';
+}
+
+function peranKeBackend(peran: Peran): string {
+  return peran === 'administrator' ? 'admin' : 'operator';
+}
+
+function keSesi(row: PenggunaBackend): SesiPengguna {
+  return { id: String(row.id), username: row.username, peran: kePeran(row.role) };
+}
+
+function keAkun(row: PenggunaBackend): AkunPengguna {
+  const status: StatusAkun = row.status.trim().toLowerCase() === 'nonaktif' ? 'nonaktif' : 'aktif';
+  return {
+    id: String(row.id),
+    username: row.username,
+    peran: kePeran(row.role),
+    status,
+    dibuatPada: row.created_at ? keWaktuWib(row.created_at) : undefined,
+  };
+}
+
+/**
+ * FR-01 — POST /auth/login. Backend menyetel cookie HttpOnly `ht_session`;
+ * token pada badan respons sengaja TIDAK disimpan di JS (tidak bisa dibaca
+ * skrip halaman, dan memang tidak perlu: cookie yang bekerja lewat proxy).
+ */
+export async function masukBackend(username: string, password: string): Promise<SesiPengguna> {
+  try {
+    const body = await panggil<ResponsPengguna & { token?: string }>('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    return keSesi(body.user);
+  } catch (err) {
+    if (err instanceof ApiError && err.kode === 'HTTP_401') {
+      throw new ApiError({
+        kode: err.kode,
+        pesan: err.message,
+        tindakan: 'Periksa kembali username dan password, lalu coba lagi.',
+      });
+    }
+    throw err;
+  }
+}
+
+/**
+ * FR-01 — GET /auth/me. 401 artinya belum/tidak lagi masuk: kembalikan null
+ * supaya guard melempar ke /login, bukan menampilkan layar error.
+ */
+export async function ambilSesiBackend(): Promise<SesiPengguna | null> {
+  try {
+    const body = await panggil<ResponsPengguna>('/auth/me');
+    return keSesi(body.user);
+  } catch (err) {
+    if (err instanceof ApiError && err.kode === 'HTTP_401') return null;
+    throw err;
+  }
+}
+
+/**
+ * FR-01 — POST /auth/logout. Kegagalan diabaikan: sesi yang sudah kedaluwarsa
+ * di server sama saja tidak valid, dan state FE tetap dibersihkan pemanggil.
+ */
+export async function keluarBackend(): Promise<void> {
+  try {
+    await panggil<{ message: string }>('/auth/logout', { method: 'POST' });
+  } catch {
+    // Sudah terlanjur tidak valid / backend mati — keluar lokal tetap jalan.
+  }
+}
+
+/** FR-11 (admin) — daftar semua akun. */
+export async function ambilAkunSemuaBackend(): Promise<AkunPengguna[]> {
+  const body = await panggil<{ data: PenggunaBackend[] | null }>('/users');
+  return (body.data ?? []).map(keAkun);
+}
+
+/** Input tambah akun dalam kosakata FE; diterjemahkan ke kosakata backend di sini. */
+export type AkunBaru = { username: string; password: string; peran: Peran; status: StatusAkun };
+
+/** FR-11 (admin) — tambah akun. Duplikat username dibalas 409 oleh backend. */
+export async function tambahAkunBackend(input: AkunBaru): Promise<AkunPengguna> {
+  const body = await panggil<{ data: PenggunaBackend }>('/users', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: input.username,
+      password: input.password,
+      role: peranKeBackend(input.peran),
+      status: input.status,
+    }),
+  });
+  return keAkun(body.data);
+}
+
+/** Perubahan akun; password kosong/undefined berarti tidak diganti. */
+export type PerubahanAkun = { peran?: Peran; status?: StatusAkun; password?: string };
+
+/**
+ * FR-11 (admin) — ubah role/status atau reset password. Backend menolak
+ * admin menurunkan/menonaktifkan dirinya sendiri (400) dan mencabut semua
+ * sesi akun yang dinonaktifkan; kesalahan itu diteruskan apa adanya.
+ */
+export async function ubahAkunBackend(id: string, perubahan: PerubahanAkun): Promise<AkunPengguna> {
+  const body = await panggil<{ data: PenggunaBackend }>(`/users/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...(perubahan.peran ? { role: peranKeBackend(perubahan.peran) } : {}),
+      ...(perubahan.status ? { status: perubahan.status } : {}),
+      ...(perubahan.password ? { password: perubahan.password } : {}),
+    }),
+  });
+  return keAkun(body.data);
+}
+
+/** FR-11 (admin) — hapus akun. Backend menolak menghapus akun sendiri. */
+export async function hapusAkunBackend(id: string): Promise<void> {
+  await panggil<{ message: string }>(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/* ------------------------------------------------------------------ */
+/* Sesi demo (mode fixture saja)                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Penanda peran di sessionStorage untuk mode fixture ketika backend tidak
+ * berjalan. Mode integrasi TIDAK memakai ini lagi — sesinya dari cookie
+ * ht_session lewat /auth/* di atas. Password tidak pernah diperiksa di sini.
  */
 const KUNCI_PERAN = 'demo-peran';
 

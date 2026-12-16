@@ -98,12 +98,19 @@ export default function LoginPage() {
 
             {!PAKAI_FIXTURE ? (
               <p className="border border-line-strong bg-surface-sunken px-4 py-3 text-[12px] leading-relaxed text-ink-muted">
-                Mode integrasi: backend belum punya endpoint autentikasi, jadi password{' '}
-                <strong className="font-medium text-ink">tidak diperiksa</strong>. Username{' '}
-                <strong className="font-medium text-ink">admin</strong> masuk sebagai administrator,
-                selain itu sebagai operator.
+                Akun default backend — Administrator: <strong className="font-medium text-ink">admin</strong> /{' '}
+                <strong className="font-medium text-ink">admin123</strong> · Operator:{' '}
+                <strong className="font-medium text-ink">operator</strong> /{' '}
+                <strong className="font-medium text-ink">operator123</strong>. Kredensial diverifikasi backend
+                (cookie sesi HttpOnly).
               </p>
-            ) : null}
+            ) : (
+              <p className="border border-line-strong bg-surface-sunken px-4 py-3 text-[12px] leading-relaxed text-ink-muted">
+                Mode fixture: password <strong className="font-medium text-ink">tidak diperiksa</strong> dan backend
+                tidak dipanggil. Username <strong className="font-medium text-ink">admin</strong> masuk sebagai
+                administrator, selain itu sebagai operator.
+              </p>
+            )}
 
             {galat.umum ? (
               <p role="alert" className="border border-priority-ekstrem px-4 py-3 text-[13px] text-priority-ekstrem">

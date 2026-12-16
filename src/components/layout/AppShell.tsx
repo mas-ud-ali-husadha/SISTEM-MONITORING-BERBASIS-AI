@@ -162,13 +162,11 @@ export function AppShell({
           </div>
         </header>
 
-        {/* Kejujuran mode: backend belum punya autentikasi, jadi sesi ini penanda
-            peran saja. Jangan disembunyikan. */}
-        {!PAKAI_FIXTURE ? (
+        {/* Kejujuran mode: di integrasi sesi berasal dari cookie backend (FR-01);
+            hanya mode fixture yang sesinya penanda demo. Jangan disembunyikan. */}
+        {PAKAI_FIXTURE ? (
           <div className="border-b border-line-strong bg-surface-sunken px-4 py-2 sm:px-8">
-            <span className="eyebrow text-[10px]">
-              Mode integrasi · sesi demo · backend tanpa autentikasi
-            </span>
+            <span className="eyebrow text-[10px]">Mode fixture · data dummy · backend tidak dipanggil</span>
           </div>
         ) : null}
 
